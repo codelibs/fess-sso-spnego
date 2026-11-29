@@ -133,11 +133,14 @@ public class SpnegoAuthenticator implements SsoAuthenticator {
     protected static final int MAX_BASIC_USER_LENGTH = 100;
 
     /**
-     * Characters that must not be copied verbatim into a log message. {@code \p{Cntrl}} alone is
-     * ASCII-only, so the Unicode break characters a log viewer still renders as a new line are
-     * listed explicitly.
+     * Characters that must not be copied verbatim into a log message: the Unicode control characters
+     * ({@code Cc}, the C1 range and {@code U+0085} included; {@code \p{Cntrl}} would be ASCII-only), the
+     * line and paragraph separators a log viewer still renders as a new line, and the format characters
+     * ({@code Cf}: bidirectional overrides, zero-width characters, tag characters) that make a value read
+     * differently from what it is. The pattern matches code points, so a supplementary character is
+     * replaced whole.
      */
-    private static final Pattern LOG_UNSAFE_PATTERN = Pattern.compile("[\\p{Cntrl}\\u0085\\u2028\\u2029]");
+    private static final Pattern LOG_UNSAFE_PATTERN = Pattern.compile("[\\p{Cc}\\p{Cf}\\u2028\\u2029]");
 
     /** The underlying SPNEGO authenticator instance. */
     protected volatile org.codelibs.spnego.SpnegoAuthenticator authenticator = null;
@@ -398,21 +401,85 @@ public class SpnegoAuthenticator implements SsoAuthenticator {
                 throw new SsoLoginException(msg);
             }
 
-            final String[] username = principal.getName().split("@", 2);
-            if (logger.isDebugEnabled()) {
-                logger.debug("username={}", Arrays.toString(username));
-            }
-            if (username.length == 2 && StringUtil.isNotBlank(username[1]) && !isAllowedRealm(username[1])) {
-                // A refused realm is a rejected request, not a fault: /sso is anonymous, so a stack
-                // trace per attempt would let an unauthenticated client fill the log.
-                throw new SsoStateException(realmRejectedMessage(username[1]));
-            }
-            if (StringUtil.isNotEmpty(basicUser)) {
-                clearBasicThrottle(request, basicUser);
-            }
-            return new SpnegoCredential(username[0]);
+            return createCredential(request, principal, basicUser);
         }).orElse(null);
 
+    }
+
+    /**
+     * Turns the principal of a completed SPNEGO or Basic authentication into the credential of the user.
+     *
+     * The realm has to be allowed, see {@link #isAllowedRealm(String)}, and the user name, the part of the
+     * principal before {@code @}, must not contain a character that a name cannot contain, see
+     * {@link #describeControlCharacter(String)}. The user name is the Fess user name and the name looked up in
+     * LDAP, so it is kept as the KDC issued it or not used at all: a refused name is logged in one warning that
+     * names the character and its position, never the name, and the login is refused.
+     *
+     * @param request the current request
+     * @param principal the authenticated principal
+     * @param basicUser the user name of the Basic header, or null or empty for a SPNEGO handshake
+     * @return the credential, or null if the user name is refused
+     * @throws SsoStateException if the realm is not allowed
+     */
+    protected LoginCredential createCredential(final HttpServletRequest request, final SpnegoPrincipal principal, final String basicUser) {
+        final String[] username = principal.getName().split("@", 2);
+        if (logger.isDebugEnabled()) {
+            logger.debug("username={}", Arrays.toString(username));
+        }
+        if (username.length == 2 && StringUtil.isNotBlank(username[1]) && !isAllowedRealm(username[1])) {
+            // A refused realm is a rejected request, not a fault: /sso is anonymous, so a stack
+            // trace per attempt would let an unauthenticated client fill the log.
+            throw new SsoStateException(realmRejectedMessage(username[1]));
+        }
+        final String unusable = describeControlCharacter(username[0]);
+        if (unusable != null) {
+            // Before the Basic allowance is given back: the login is refused.
+            logger.warn("The user name of the Kerberos principal contains {}. It is used as the user name exactly as the KDC"
+                    + " issued it, so it is not rewritten and the login is refused.", unusable);
+            return null;
+        }
+        if (StringUtil.isNotEmpty(basicUser)) {
+            clearBasicThrottle(request, basicUser);
+        }
+        return new SpnegoCredential(username[0]);
+    }
+
+    /**
+     * Finds the first character of a user name that a name must not contain.
+     *
+     * <p>The user name of the principal is the Fess user name and the name looked up in LDAP, so it is kept as the KDC
+     * issued it or not used at all. A line break, a TAB or another control character in it would be copied into every
+     * log line and screen that shows the name, and a format character, which is invisible or reorders the text around
+     * it, would make the name read there as something other than what it is. The characters refused are those of
+     * {@link Character#isISOControl(int)} (Unicode {@code Cc}), the line and paragraph separators {@code U+2028} and
+     * {@code U+2029} ({@code Zl}, {@code Zp}) and the format characters ({@code Cf}) such as the bidirectional
+     * overrides and isolates, the zero-width space, {@code U+FEFF}, the soft hyphen and the tag characters. The
+     * zero-width non-joiner and joiner {@code U+200C} and {@code U+200D} are accepted: they are part of the spelling of
+     * words in scripts such as Persian and the Indic ones, and IDNA allows them in a name (RFC 5892, {@code CONTEXTJ}).
+     * The name is read by code point, so a supplementary character is judged whole. Spaces inside the name, letters of
+     * any script, combining marks and punctuation such as {@code +} and {@code '} are not touched.</p>
+     *
+     * @param name The user name.
+     * @return A description of the first refused character that does not repeat the name, or null if there is none.
+     */
+    protected static String describeControlCharacter(final String name) {
+        if (name == null) {
+            return null;
+        }
+        for (int i = 0; i < name.length();) {
+            final int codePoint = name.codePointAt(i);
+            final int type = Character.getType(codePoint);
+            if (Character.isISOControl(codePoint) || type == Character.LINE_SEPARATOR || type == Character.PARAGRAPH_SEPARATOR) {
+                return String.format("the control character U+%04X at position %d of %d", codePoint, i, name.length());
+            }
+            // U+200C ZERO WIDTH NON-JOINER and U+200D ZERO WIDTH JOINER are part of the spelling of words in scripts
+            // such as Persian and the Indic ones, and IDNA allows them in a name (RFC 5892, CONTEXTJ).
+            if (type == Character.FORMAT && codePoint != 0x200C && codePoint != 0x200D) {
+                return String.format("the format character U+%04X at position %d of %d", codePoint, i, name.length());
+            }
+            i += Character.charCount(codePoint);
+        }
+        return null;
     }
 
     /**
