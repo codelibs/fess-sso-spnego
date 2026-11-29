@@ -849,6 +849,20 @@ public class SpnegoAuthenticatorTest extends UnitFessTestCase {
     }
 
     @Test
+    public void test_sanitizeForLog_c1ControlAndFormatCharacters() {
+        // the C1 controls are control characters (Cc) too
+        assertEquals("a?b?c", SpnegoAuthenticator.sanitizeForLog("a" + ch(0x009b) + "b" + ch(0x0080) + "c"));
+        // a format character makes the line read differently from what it is: U+202E reverses the text after
+        // it, and a tag character is invisible and outside the BMP, so it has to be replaced whole
+        assertEquals("EVIL?LPMAXE.PROC", SpnegoAuthenticator.sanitizeForLog("EVIL" + ch(0x202e) + "LPMAXE.PROC"));
+        assertEquals("CORP?.EXAMPLE", SpnegoAuthenticator.sanitizeForLog("CORP" + new String(Character.toChars(0xE0041)) + ".EXAMPLE"));
+        assertEquals("a?b?c", SpnegoAuthenticator.sanitizeForLog("a" + ch(0x200b) + "b" + ch(0xfeff) + "c"));
+        // letters, combining marks and the no-break space are kept
+        assertEquals("jose" + ch(0x0301) + " a" + ch(0x00a0) + "b",
+                SpnegoAuthenticator.sanitizeForLog("jose" + ch(0x0301) + " a" + ch(0x00a0) + "b"));
+    }
+
+    @Test
     public void test_maskAuthzHeader_boundsAndSanitizesTheScheme() {
         // The surviving scheme is client-controlled and ends up in an exception message that is
         // logged, so it is bounded like the realm instead of echoing up to the container's header
@@ -896,5 +910,213 @@ public class SpnegoAuthenticatorTest extends UnitFessTestCase {
         assertTrue(e.getMessage().contains("SpnegoConfig"));
         e = assertThrows(UnsupportedOperationException.class, () -> config.getInitParameterNames());
         assertTrue(e.getMessage().contains("SpnegoConfig"));
+    }
+
+    // ===================================================================================
+    //                                                Control and format characters in the user name
+    //                                                ==============================================
+
+    /** An authenticator whose realm check allows every realm and which records the Basic allowances it gives back. */
+    private SpnegoAuthenticator authenticatorRecordingClearedThrottles(final List<String> cleared) {
+        return new SpnegoAuthenticator() {
+            @Override
+            protected boolean isAllowedRealm(final String realm) {
+                return true;
+            }
+
+            @Override
+            protected void clearBasicThrottle(final HttpServletRequest request, final String user) {
+                cleared.add(user);
+            }
+        };
+    }
+
+    /** Completes a login as the given principal and checks that it is refused for the character of the kind named by code. */
+    private void assertPrincipalRefused(final String principal, final String kind, final String code) {
+        final List<String> cleared = new CopyOnWriteArrayList<>();
+        final SpnegoAuthenticator authenticator = authenticatorRecordingClearedThrottles(cleared);
+        final LogCapturingAppender appender = LogCapturingAppender.attach(SpnegoAuthenticator.class);
+        try {
+            assertNull(authenticator.createCredential(requestWithAuthz(null), new org.codelibs.spnego.SpnegoPrincipal(principal), "alice"));
+
+            assertEquals(1, appender.warnings().size(), String.valueOf(appender.warnings()));
+            final String warning = appender.warnings().get(0);
+            assertTrue(
+                    warning.startsWith(
+                            "The user name of the Kerberos principal contains the " + kind + " character " + code + " at position "),
+                    warning);
+            // the reason is named, the value is not repeated, and nothing in the line can break it or hide in it
+            assertFalse(warning.contains("ali"), warning);
+            assertFalse(warning.contains("CORP.EXAMPLE"), warning);
+            assertFalse(warning.matches("(?s).*[\\p{Cc}\\p{Cf}\\u2028\\u2029].*"), warning);
+            // a refused login does not give the Basic allowance back
+            assertTrue(cleared.isEmpty(), String.valueOf(cleared));
+        } finally {
+            appender.detach();
+        }
+    }
+
+    /** Completes a login as the given principal and checks that its user name becomes the user name exactly. */
+    private void assertPrincipalKept(final String principal, final String expectedName) {
+        final List<String> cleared = new CopyOnWriteArrayList<>();
+        final SpnegoAuthenticator authenticator = authenticatorRecordingClearedThrottles(cleared);
+        final LogCapturingAppender appender = LogCapturingAppender.attach(SpnegoAuthenticator.class);
+        try {
+            final LoginCredential credential =
+                    authenticator.createCredential(requestWithAuthz(null), new org.codelibs.spnego.SpnegoPrincipal(principal), "alice");
+
+            assertTrue(credential instanceof SpnegoCredential, String.valueOf(credential));
+            assertEquals(expectedName, ((SpnegoCredential) credential).getUserId());
+            assertTrue(appender.warnings().isEmpty(), String.valueOf(appender.warnings()));
+            assertEquals(List.of("alice"), cleared);
+        } finally {
+            appender.detach();
+        }
+    }
+
+    @Test
+    public void test_createCredential_refusesAUserNameWithANewLine() {
+        assertPrincipalRefused("ali\nce@CORP.EXAMPLE", "control", "U+000A");
+    }
+
+    @Test
+    public void test_createCredential_refusesAUserNameWithATrailingNewLine() {
+        assertPrincipalRefused("alice\n@CORP.EXAMPLE", "control", "U+000A");
+    }
+
+    @Test
+    public void test_createCredential_refusesAUserNameWithATab() {
+        assertPrincipalRefused("ali\tce@CORP.EXAMPLE", "control", "U+0009");
+    }
+
+    @Test
+    public void test_createCredential_refusesAUserNameWithACarriageReturn() {
+        assertPrincipalRefused("ali\rce@CORP.EXAMPLE", "control", "U+000D");
+    }
+
+    @Test
+    public void test_createCredential_refusesAUserNameWithNul() {
+        assertPrincipalRefused("ali\u0000ce@CORP.EXAMPLE", "control", "U+0000");
+    }
+
+    @Test
+    public void test_createCredential_refusesAUserNameWithANextLineCharacter() {
+        assertPrincipalRefused("ali\u0085ce@CORP.EXAMPLE", "control", "U+0085");
+    }
+
+    @Test
+    public void test_createCredential_refusesAUserNameWithALineSeparator() {
+        assertPrincipalRefused("ali\u2028ce@CORP.EXAMPLE", "control", "U+2028");
+    }
+
+    @Test
+    public void test_createCredential_refusesAUserNameWithAParagraphSeparator() {
+        assertPrincipalRefused("ali\u2029ce@CORP.EXAMPLE", "control", "U+2029");
+    }
+
+    @Test
+    public void test_createCredential_refusesAUserNameWithARightToLeftOverride() {
+        assertPrincipalRefused("ali\u202eecila@CORP.EXAMPLE", "format", "U+202E");
+    }
+
+    @Test
+    public void test_createCredential_refusesAUserNameWithAZeroWidthSpace() {
+        assertPrincipalRefused("ali\u200bce@CORP.EXAMPLE", "format", "U+200B");
+    }
+
+    @Test
+    public void test_createCredential_refusesAUserNameWithAByteOrderMark() {
+        assertPrincipalRefused("\ufeffalice@CORP.EXAMPLE", "format", "U+FEFF");
+    }
+
+    @Test
+    public void test_createCredential_refusesAUserNameWithATagCharacter() {
+        // U+E0041 is outside the BMP, so it arrives as a surrogate pair and is still judged as one character
+        assertPrincipalRefused("alice\udb40\udc41@CORP.EXAMPLE", "format", "U+E0041");
+    }
+
+    @Test
+    public void test_createCredential_checksTheRealmBeforeTheUserName() {
+        // a refused realm is still reported as such, and the user name is never looked at
+        final SpnegoAuthenticator authenticator = new SpnegoAuthenticator() {
+            @Override
+            protected boolean isAllowedRealm(final String realm) {
+                return false;
+            }
+        };
+        final SsoStateException e = assertThrows(SsoStateException.class, () -> authenticator.createCredential(requestWithAuthz(null),
+                new org.codelibs.spnego.SpnegoPrincipal("ali\nce@FOREIGN.EXAMPLE"), null));
+        assertTrue(e.getMessage().contains("FOREIGN.EXAMPLE"), e.getMessage());
+    }
+
+    @Test
+    public void test_createCredential_keepsAUserNameWithPunctuationExactly() {
+        assertPrincipalKept("alice@CORP.EXAMPLE", "alice");
+        assertPrincipalKept("o'brien+tag@CORP.EXAMPLE", "o'brien+tag");
+        assertPrincipalKept("first.last-1_x@CORP.EXAMPLE", "first.last-1_x");
+    }
+
+    @Test
+    public void test_createCredential_keepsAUserNameWithLettersOfOtherScriptsExactly() {
+        assertPrincipalKept("Zo\u00eb\u5c71\u7530@CORP.EXAMPLE", "Zo\u00eb\u5c71\u7530");
+        assertPrincipalKept("\u30e6\u30fc\u30b6\u30fc@CORP.EXAMPLE", "\u30e6\u30fc\u30b6\u30fc");
+        assertPrincipalKept("jos\u00e9@CORP.EXAMPLE", "jos\u00e9");
+        // e followed by U+0301 COMBINING ACUTE ACCENT is a mark (Mn), not a format character
+        assertPrincipalKept("jose\u0301@CORP.EXAMPLE", "jose\u0301");
+    }
+
+    @Test
+    public void test_describeControlCharacter_findsEveryControlAndSeparatorCharacter() {
+        for (final String bad : new String[] { "\u0000", "\u0001", "\t", "\n", "\r", "\u001f", "\u007f", "\u0085", "\u009f", "\u2028",
+                "\u2029" }) {
+            final String described = SpnegoAuthenticator.describeControlCharacter("ab" + bad + "cd");
+            assertEquals(String.format("the control character U+%04X at position 2 of 5", (int) bad.charAt(0)), described);
+        }
+        assertEquals("the control character U+000A at position 0 of 1", SpnegoAuthenticator.describeControlCharacter("\n"));
+        // after a supplementary character the position is that of the char in the string
+        assertEquals("the control character U+0009 at position 2 of 3", SpnegoAuthenticator.describeControlCharacter("\ud83d\ude00\t"));
+    }
+
+    @Test
+    public void test_describeControlCharacter_findsEveryFormatCharacter() {
+        // bidirectional embeddings, overrides and isolates, zero-width characters, word joiner, BOM, soft hyphen
+        for (final String bad : new String[] { "\u00ad", "\u200b", "\u200e", "\u202a", "\u202e", "\u2060", "\u2066", "\u2069", "\ufeff" }) {
+            final String described = SpnegoAuthenticator.describeControlCharacter("ab" + bad + "cd");
+            assertEquals(String.format("the format character U+%04X at position 2 of 5", (int) bad.charAt(0)), described);
+        }
+        // the tag characters are outside the BMP: they are judged by code point, not as two surrogate halves
+        assertEquals("the format character U+E0041 at position 2 of 6", SpnegoAuthenticator.describeControlCharacter("ab\udb40\udc41cd"));
+        assertEquals("the format character U+E0001 at position 0 of 2", SpnegoAuthenticator.describeControlCharacter("\udb40\udc01"));
+    }
+
+    @Test
+    public void test_describeControlCharacter_acceptsTheZeroWidthNonJoinerAndJoiner() {
+        // they are format characters (Cf), but part of the spelling of words: Persian "mi-khaham" with U+200C, a
+        // Devanagari conjunct shown half-formed with U+200D, and an emoji ZWJ sequence
+        for (final String name : new String[] { "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645", "\u0915\u094d\u200d\u0937",
+                "\ud83d\udc68\u200d\ud83d\udcbb", "a\u200cb\u200dc" }) {
+            assertNull(SpnegoAuthenticator.describeControlCharacter(name), name);
+        }
+        // the other zero-width characters are still refused
+        assertEquals("the format character U+200B at position 1 of 3", SpnegoAuthenticator.describeControlCharacter("a\u200bb"));
+        assertEquals("the format character U+2060 at position 1 of 3", SpnegoAuthenticator.describeControlCharacter("a\u2060b"));
+    }
+
+    @Test
+    public void test_createCredential_keepsAUserNameWithAZeroWidthNonJoinerOrJoinerExactly() {
+        // U+200C and U+200D are part of the spelling of words in scripts such as Persian and the Indic ones
+        assertPrincipalKept("\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645@CORP.EXAMPLE",
+                "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645");
+        assertPrincipalKept("\u0915\u094d\u200d\u0937@CORP.EXAMPLE", "\u0915\u094d\u200d\u0937");
+    }
+
+    @Test
+    public void test_describeControlCharacter_leavesOrdinaryNamesAlone() {
+        assertNull(SpnegoAuthenticator.describeControlCharacter(null));
+        assertNull(SpnegoAuthenticator.describeControlCharacter(""));
+        for (final String name : new String[] { "alice", "first last", "o'brien+tag", "Zo\u00eb \u5c71\u7530", "a\u00a0b",
+                "emoji\ud83d\ude00", "\u30e6\u30fc\u30b6\u30fc", "jos\u00e9", "jose\u0301" }) {
+            assertNull(SpnegoAuthenticator.describeControlCharacter(name), name);
+        }
     }
 }
