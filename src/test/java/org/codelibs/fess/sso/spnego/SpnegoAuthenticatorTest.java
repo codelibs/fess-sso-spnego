@@ -711,6 +711,28 @@ public class SpnegoAuthenticatorTest extends UnitFessTestCase {
     }
 
     @Test
+    public void test_settingsGivenOutsideSystemPropertiesAreRead() {
+        // The administration screen shows these values as in effect, so the authenticator has to use them too
+        final String basicKey = "fess.system.spnego.allow.basic";
+        final String realmsKey = "fess.system.spnego.allowed.realms";
+        ComponentUtil.setFessConfig(new FessConfig.SimpleImpl() {
+            private static final long serialVersionUID = 1L;
+        });
+        try {
+            System.setProperty(basicKey, "false");
+            System.setProperty(realmsKey, "PARTNER.EXAMPLE");
+            assertEquals("false", new SpnegoAuthenticator.SpnegoConfig().getInitParameter(Constants.ALLOW_BASIC));
+            final SpnegoAuthenticator authenticator = new SpnegoAuthenticator();
+            assertEquals("false", authenticator.getAuthenticatorSettings().get("spnego.allow.basic"));
+            assertTrue(authenticator.isAllowedRealm("PARTNER.EXAMPLE", "SERVER.EXAMPLE"));
+        } finally {
+            System.clearProperty(basicKey);
+            System.clearProperty(realmsKey);
+            ComponentUtil.setFessConfig(null);
+        }
+    }
+
+    @Test
     public void test_authenticatorInstantiation() {
         // Verify authenticator can be instantiated without errors
         SpnegoAuthenticator authenticator = new SpnegoAuthenticator();
