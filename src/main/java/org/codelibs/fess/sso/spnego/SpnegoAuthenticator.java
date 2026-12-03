@@ -362,9 +362,10 @@ public class SpnegoAuthenticator implements SsoAuthenticator {
                     logger.debug(msg, e);
                 }
                 // The library reports why the handshake failed; keep it, but not every exception
-                // carries a message and "null <msg>" helps nobody diagnose an SSO failure.
+                // carries a message and "null <msg>" helps nobody diagnose an SSO failure. The text
+                // is not trusted: the JDK copies the e-text of a KRB-ERROR sent as the token into it.
                 final String detail = e.getMessage();
-                final String reason = detail == null ? msg : detail + " " + msg;
+                final String reason = detail == null ? msg : sanitizeForLog(detail, MAX_LOGGED_FAILURE_LENGTH) + " " + msg;
                 if (isHandshakeRefusal(e)) {
                     throw new SsoStateException(reason, e);
                 }

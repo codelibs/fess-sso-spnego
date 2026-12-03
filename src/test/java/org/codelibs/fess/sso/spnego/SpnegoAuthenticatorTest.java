@@ -637,6 +637,25 @@ public class SpnegoAuthenticatorTest extends UnitFessTestCase {
     }
 
     @Test
+    public void test_getLoginCredential_failureTextOfTheClientTokenStaysOnOneLine() {
+        // A Negotiate token can carry a KRB-ERROR, whose e-text the JDK copies into the message of
+        // the GSSException, so the client chooses it: it must not start a log line of its own.
+        addMockRequestHeader(Constants.AUTHZ_HEADER, "Negotiate YIIF");
+        final String text = "x" + ch(13) + ch(10) + "ERROR forged line" + ch(0x2028) + "end" + "A".repeat(5000);
+        final SpnegoAuthenticator authenticator = new SpnegoAuthenticator() {
+            @Override
+            protected org.codelibs.spnego.SpnegoAuthenticator getAuthenticator() {
+                throw new UnsupportedOperationException(text);
+            }
+        };
+        final SsoStateException e = assertThrows(SsoStateException.class, authenticator::getLoginCredential);
+        assertFalse(e.getMessage().matches("(?s).*[\\p{Cc}\\u2028\\u2029].*"), e.getMessage());
+        assertTrue(e.getMessage().startsWith("x??ERROR forged line?end"), e.getMessage());
+        assertTrue(e.getMessage().length() < 400, String.valueOf(e.getMessage().length()));
+        assertTrue(e.getMessage().endsWith("Negotiate ***"), e.getMessage());
+    }
+
+    @Test
     public void test_authenticatorInstantiation() {
         // Verify authenticator can be instantiated without errors
         SpnegoAuthenticator authenticator = new SpnegoAuthenticator();
