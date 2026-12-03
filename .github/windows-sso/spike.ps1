@@ -8,13 +8,15 @@ $env:TEST_PASSWORD = $password
 $work = Join-Path $env:RUNNER_TEMP 'kdc'
 
 Add-Content "$env:SystemRoot\System32\drivers\etc\hosts" "`n127.0.0.1 $hostName kdc.example.test"
+Set-ItemProperty -Path HKLM:\SYSTEM\CurrentControlSet\Control\Lsa\Kerberos\Parameters -Name LogLevel -Value 1 -Type DWord -ErrorAction SilentlyContinue
 ksetup /addkdc $realm kdc.example.test
 ksetup /addhosttorealmmap .example.test $realm
 ksetup
+reg query HKLM\SYSTEM\CurrentControlSet\Control\Lsa\Kerberos\Domains /s
 
 mvn -q -B -f "$here\pom.xml" dependency:copy-dependencies "-DoutputDirectory=$here\lib"
 $cp = "$here\lib\*"
-$kdc = Start-Process java -PassThru -NoNewWindow -ArgumentList '-cp', $cp, "$here\TestKdc.java", $work, $realm, "HTTP/$hostName", 'alice' -RedirectStandardOutput "$work-kdc.out" -RedirectStandardError "$work-kdc.err"
+$kdc = Start-Process java -PassThru -NoNewWindow -ArgumentList '-Dorg.slf4j.simpleLogger.defaultLogLevel=info', '-cp', $cp, "$here\TestKdc.java", $work, $realm, "HTTP/$hostName", 'alice' -RedirectStandardOutput "$work-kdc.out" -RedirectStandardError "$work-kdc.err"
 for ($i = 0; $i -lt 60 -and -not (Test-Path "$work\ready"); $i++) { Start-Sleep 2 }
 "kdc ready: $(Test-Path "$work\ready")"
 
@@ -31,6 +33,18 @@ $acc = Start-Process java -PassThru -NoNewWindow -ArgumentList "-Djava.security.
 Start-Sleep 15
 $url = "http://${hostName}:8099/"
 
+"port 88 reachable: $((Test-NetConnection kdc.example.test -Port 88).TcpTestSucceeded)"
+. "$here\netonly.ps1"
+function Show-NetOnlyTicket([string]$label) {
+    "--- klist get in a network-only logon session of alice ($label)"
+    $out = "$env:RUNNER_TEMP\klist-$label.txt"
+    try { Start-NetOnly 'alice' $realm $password "cmd.exe /c `"klist get HTTP/$hostName > `"$out`" 2>&1`"" | Out-Null } catch { "netonly failed: $($_.Exception.Message)" }
+    Start-Sleep 8
+    Get-Content $out -ErrorAction SilentlyContinue
+}
+Show-NetOnlyTicket 'plain'
+"--- curl.exe with REALM\user"
+curl.exe -s -i --negotiate -u "$realm\alice:$password" $url
 "--- curl.exe (SSPI) with explicit credentials"
 curl.exe --version | Select-Object -First 3
 curl.exe -s -i --negotiate -u "alice@${realm}:$password" $url
@@ -41,7 +55,6 @@ $secure = ConvertTo-SecureString $password -AsPlainText -Force
 try { (Invoke-WebRequest $url -Credential (New-Object pscredential "$realm\alice", $secure) -AllowUnencryptedAuthentication -UseBasicParsing).Content } catch { "failed: $($_.Exception.Message)" }
 
 "--- Edge in a network-only logon session of alice, with the AuthServerAllowlist policy"
-. "$here\netonly.ps1"
 New-Item -Force HKLM:\SOFTWARE\Policies\Microsoft\Edge | Out-Null
 Set-ItemProperty HKLM:\SOFTWARE\Policies\Microsoft\Edge AuthServerAllowlist $hostName
 $edge = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
@@ -53,7 +66,7 @@ try {
 } catch { "netonly failed: $($_.Exception.Message)" }
 Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force
 
-"--- klist"
-klist
-foreach ($f in "$work-acc.out", "$work-acc.err", "$work-kdc.err") { "=== $f"; Get-Content $f -Tail 40 -ErrorAction SilentlyContinue }
+"--- Kerberos events"
+Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-Security-Kerberos' } -MaxEvents 10 -ErrorAction SilentlyContinue | ForEach-Object { "$($_.Id) $($_.Message -replace '\s+', ' ')" }
+foreach ($f in "$work-acc.out", "$work-kdc.out", "$work-kdc.err") { "=== $f"; Get-Content $f -Tail 40 -ErrorAction SilentlyContinue }
 Stop-Process -Id $kdc.Id, $acc.Id -Force -ErrorAction SilentlyContinue
