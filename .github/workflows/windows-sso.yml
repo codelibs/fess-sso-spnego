@@ -1,3 +1,5 @@
+# Runs Fess with sso.type=spnego on a Windows runner and signs in with Windows' own Kerberos clients
+# (curl.exe, .NET and Microsoft Edge). See .github/windows-sso/run.ps1 for what is and is not covered.
 name: Windows SSO
 
 on:
@@ -7,15 +9,72 @@ on:
     - ci/windows-sso
 
 jobs:
-  spike:
+  test:
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
+    env:
+      # the SPNEGO library and the plugin under test; both are main once the changes are merged
+      SPNEGO_REF: fix/verify-basic-login-with-service-key
+      PLUGIN_REF: fix/verify-basic-login-kdc
+      OPENSEARCH_JAVA_OPTS: -Xms1g -Xmx1g
+    defaults:
+      run:
+        shell: bash
     steps:
     - uses: actions/checkout@v4
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ env.PLUGIN_REF }}
+        path: plugin
+    - uses: actions/checkout@v4
+      with:
+        repository: codelibs/spnego
+        ref: ${{ env.SPNEGO_REF }}
+        path: spnego
+    - uses: actions/checkout@v4
+      with:
+        repository: codelibs/fess-parent
+        ref: main
+        path: fess-parent
+    - uses: actions/checkout@v4
+      with:
+        repository: codelibs/fess
+        ref: main
+        path: fess
     - uses: actions/setup-java@v4
       with:
         java-version: '21'
         distribution: 'temurin'
-    - name: Spike
+    - name: Build the library and the plugin
+      run: |
+        (cd fess-parent && mvn -q -B install -Dgpg.skip=true)
+        (cd spnego && mvn -q -B install -DskipTests)
+        (cd plugin && mvn -q -B package -DskipTests)
+    - name: Run the library tests that use real KDCs, on Windows
+      run: cd spnego && mvn -B test -Dtest=SpnegoBasicKdcVerificationTest
+    - name: Build Fess
+      run: |
+        cd fess
+        mvn -q -B antrun:run
+        mvn -q -B package -DskipTests
+    - name: Install Fess and OpenSearch
       shell: pwsh
-      run: ./.github/windows-sso/spike.ps1
+      run: |
+        Expand-Archive -Path (Get-Item fess\target\releases\fess-*.zip) -DestinationPath "$env:RUNNER_TEMP\fess"
+        $fess = (Get-Item "$env:RUNNER_TEMP\fess\fess-*").FullName
+        "FESS_HOME=$fess" >> $env:GITHUB_ENV
+        New-Item -ItemType Directory -Force "$fess\app\WEB-INF\plugin" | Out-Null
+        Copy-Item plugin\target\fess-sso-spnego-*-SNAPSHOT.jar "$fess\app\WEB-INF\plugin\"
+        & "$fess\bin\fess-setup.bat" install opensearch
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $opensearch = (Get-ChildItem -Directory "$fess\opensearch\opensearch-*").FullName
+        Add-Content "$opensearch\config\opensearch.yml" "`ndiscovery.type: single-node"
+        "OPENSEARCH_HOME=$opensearch" >> $env:GITHUB_ENV
+    # one step: the runner stops what a step started with Start-Process when the step ends
+    - name: Sign in to Fess with the Kerberos clients of Windows
+      shell: pwsh
+      run: ./.github/windows-sso/run.ps1
+    - name: Show logs
+      if: failure()
+      run: |
+        tail -n 120 "$RUNNER_TEMP"/*.out "$RUNNER_TEMP"/*.err "$FESS_HOME"/logs/*.log || true
