@@ -1,6 +1,7 @@
 import java.io.File;
 import java.nio.file.Files;
 
+import org.apache.kerby.kerberos.kerb.server.KdcConfigKey;
 import org.apache.kerby.kerberos.kerb.server.SimpleKdcServer;
 
 /**
@@ -22,6 +23,8 @@ public class TestKdc {
         kdc.setKdcTcpPort(88);
         kdc.setKdcUdpPort(88);
         kdc.init();
+        // the Windows client does not continue after the pre-authentication demand of this KDC
+        kdc.getKdcConfig().setBoolean(KdcConfigKey.PREAUTH_REQUIRED, false);
         kdc.createPrincipal(args[2] + "@" + realm);
         kdc.exportPrincipal(args[2] + "@" + realm, new File(dir, "service.keytab"));
         for (int i = 3; i < args.length; i++) {

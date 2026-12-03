@@ -38,7 +38,7 @@ $url = "http://${hostName}:8099/"
 function Show-NetOnlyTicket([string]$label) {
     "--- klist get in a network-only logon session of alice ($label)"
     $out = "$env:RUNNER_TEMP\klist-$label.txt"
-    try { Start-NetOnly 'alice' $realm $password "cmd.exe /c `"klist get HTTP/$hostName > `"$out`" 2>&1`"" | Out-Null } catch { "netonly failed: $($_.Exception.Message)" }
+    try { Start-NetOnly 'alice' $realm $password "cmd.exe /c `"$env:SystemRoot\System32\klist.exe get HTTP/$hostName > `"$out`" 2>&1`"" | Out-Null } catch { "netonly failed: $($_.Exception.Message)" }
     Start-Sleep 8
     Get-Content $out -ErrorAction SilentlyContinue
 }
