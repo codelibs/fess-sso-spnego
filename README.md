@@ -34,6 +34,7 @@ A `spnego.*` key that `system.properties` does not hold is read, like other Fess
 `-Dfess.system.<key>` option and then from the `FESS_SYSTEM_<KEY>` environment variable
 (`spnego.preauth.password` is `FESS_SYSTEM_SPNEGO_PREAUTH_PASSWORD`). Give a password by the variable:
 an option is visible in the process list. A value stored in `system.properties` wins over both.
+Changes to be aware of when upgrading are listed in [UPGRADING.md](UPGRADING.md).
 
 First select this authenticator:
 
