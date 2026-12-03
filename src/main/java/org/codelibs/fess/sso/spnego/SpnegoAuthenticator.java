@@ -340,6 +340,12 @@ public class SpnegoAuthenticator implements SsoAuthenticator {
             // library turns it into a Kerberos AS-REQ.
             final String basicUser = getBasicUserName(request.getHeader(Constants.AUTHZ_HEADER));
             if (StringUtil.isNotEmpty(basicUser)) {
+                if (isPaddedBasicUserName(basicUser)) {
+                    // The KDC and the directory take such a name for the account without the blanks, while Fess
+                    // would use it as typed: a second user with the groups of the account but a permission of its
+                    // own, which no entry naming the account matches.
+                    throw new SsoStateException("Basic user name starts or ends with a blank: username=" + sanitizeForLog(basicUser));
+                }
                 throttleBasicAttempt(request, basicUser);
             }
 
@@ -481,6 +487,23 @@ public class SpnegoAuthenticator implements SsoAuthenticator {
             i += Character.charCount(codePoint);
         }
         return null;
+    }
+
+    /**
+     * Tells whether the account part of a Basic user name, the part before {@code @}, starts or ends with a blank
+     * (a white space or a space character such as {@code U+00A0}). Blanks inside the name are part of it.
+     *
+     * @param user the user name the Basic header carries, without a domain prefix
+     * @return true if the account part is padded
+     */
+    protected static boolean isPaddedBasicUserName(final String user) {
+        final int realmStart = user.indexOf('@');
+        final String account = realmStart >= 0 ? user.substring(0, realmStart) : user;
+        return !account.isEmpty() && (isBlankCharacter(account.charAt(0)) || isBlankCharacter(account.charAt(account.length() - 1)));
+    }
+
+    private static boolean isBlankCharacter(final char c) {
+        return Character.isWhitespace(c) || Character.isSpaceChar(c);
     }
 
     /**
