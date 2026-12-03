@@ -30,10 +30,10 @@ Set these on the General page of the administration screen, or write them to
 `app/WEB-INF/conf/system.properties` — the same file that screen saves to. None of these are
 `fess_config.properties` keys.
 
-**Unlike most Fess settings, the `spnego.*` keys have no `-Dfess.system.<key>` fallback.** They
-are read straight from `systemProperties`, not through `FessConfig#getSystemProperty`, so a value
-that exists only on the JVM command line is not seen. `sso.type` itself does honour
-`-Dfess.system.sso.type`.
+A `spnego.*` key that `system.properties` does not hold is read, like other Fess settings, from the
+`-Dfess.system.<key>` option and then from the `FESS_SYSTEM_<KEY>` environment variable
+(`spnego.preauth.password` is `FESS_SYSTEM_SPNEGO_PREAUTH_PASSWORD`). Give a password by the variable:
+an option is visible in the process list. A value stored in `system.properties` wins over both.
 
 First select this authenticator:
 

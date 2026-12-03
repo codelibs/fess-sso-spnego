@@ -32,7 +32,6 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.codelibs.core.io.ResourceUtil;
 import org.codelibs.core.lang.StringUtil;
-import org.codelibs.core.misc.DynamicProperties;
 import org.codelibs.fess.api.v2.handlers.LoginRateLimiter;
 import org.codelibs.fess.app.web.base.login.ActionResponseCredential;
 import org.codelibs.fess.app.web.base.login.FessLoginAssist.LoginCredentialResolver;
@@ -252,10 +251,10 @@ public class SpnegoAuthenticator implements SsoAuthenticator {
      * @return the values by key
      */
     protected Map<String, String> getAuthenticatorSettings() {
-        final DynamicProperties systemProperties = ComponentUtil.getSystemProperties();
+        final FessConfig fessConfig = ComponentUtil.getFessConfig();
         final Map<String, String> settings = new LinkedHashMap<>();
         for (final String key : AUTHENTICATOR_SETTING_KEYS) {
-            final String value = systemProperties.getProperty(key);
+            final String value = fessConfig.getSystemProperty(key);
             settings.put(key, StringUtil.isBlank(value) ? StringUtil.EMPTY : value);
         }
         return settings;
@@ -1002,7 +1001,7 @@ public class SpnegoAuthenticator implements SsoAuthenticator {
          * @return The property value or the default value
          */
         protected String getProperty(final String key, final String defaultValue) {
-            final String value = ComponentUtil.getSystemProperties().getProperty(key);
+            final String value = ComponentUtil.getFessConfig().getSystemProperty(key);
             if (StringUtil.isBlank(value)) {
                 return defaultValue;
             }
@@ -1063,7 +1062,7 @@ public class SpnegoAuthenticator implements SsoAuthenticator {
         if (StringUtil.isNotBlank(serverRealm)) {
             allowedRealms.add(serverRealm);
         }
-        final String configured = ComponentUtil.getSystemProperties().getProperty(SPNEGO_ALLOWED_REALMS, StringUtil.EMPTY);
+        final String configured = ComponentUtil.getFessConfig().getSystemProperty(SPNEGO_ALLOWED_REALMS, StringUtil.EMPTY);
         if (StringUtil.isNotBlank(configured)) {
             for (final String r : configured.split(",")) {
                 if (StringUtil.isNotBlank(r)) {
