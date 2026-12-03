@@ -686,6 +686,31 @@ public class SpnegoAuthenticatorTest extends UnitFessTestCase {
     }
 
     @Test
+    public void test_getLoginCredential_basicUserNameWithSurroundingBlanksIsRefusedBeforeTheKdc() {
+        // The KDC and the directory take "alice " for alice, but Fess would make a second user of it
+        for (final String name : new String[] { "alice ", " alice", "CORP\\ alice", "alice" + ch(0x00A0), "alice" + ch(0x3000) }) {
+            addMockRequestHeader(Constants.AUTHZ_HEADER, basic(name + ":secret"));
+            final SpnegoAuthenticator authenticator = new SpnegoAuthenticator() {
+                @Override
+                protected org.codelibs.spnego.SpnegoAuthenticator getAuthenticator() {
+                    throw new AssertionError("the KDC must not be asked");
+                }
+            };
+            final SsoStateException e = assertThrows(SsoStateException.class, authenticator::getLoginCredential);
+            assertTrue(e.getMessage().startsWith("Basic user name starts or ends with a blank"), e.getMessage());
+        }
+    }
+
+    @Test
+    public void test_isPaddedBasicUserName() {
+        assertTrue(SpnegoAuthenticator.isPaddedBasicUserName("alice @EXAMPLE.COM"));
+        assertFalse(SpnegoAuthenticator.isPaddedBasicUserName("alice"));
+        assertFalse(SpnegoAuthenticator.isPaddedBasicUserName("mary jane"));
+        assertFalse(SpnegoAuthenticator.isPaddedBasicUserName("alice@EXAMPLE.COM"));
+        assertFalse(SpnegoAuthenticator.isPaddedBasicUserName("@EXAMPLE.COM"));
+    }
+
+    @Test
     public void test_authenticatorInstantiation() {
         // Verify authenticator can be instantiated without errors
         SpnegoAuthenticator authenticator = new SpnegoAuthenticator();
