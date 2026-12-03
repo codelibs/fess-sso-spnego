@@ -655,6 +655,36 @@ public class SpnegoAuthenticatorTest extends UnitFessTestCase {
         assertTrue(e.getMessage().endsWith("Negotiate ***"), e.getMessage());
     }
 
+    /** An authenticator whose handshake fails with the given runtime exception, thrown by a class of the given name. */
+    private SpnegoAuthenticator authenticatorFailingIn(final RuntimeException failure, final String className) {
+        failure.setStackTrace(new StackTraceElement[] { new StackTraceElement("java.lang.String", "charAt", "String.java", 1),
+                new StackTraceElement(className, "decode", "X.java", 1) });
+        return new SpnegoAuthenticator() {
+            @Override
+            protected org.codelibs.spnego.SpnegoAuthenticator getAuthenticator() {
+                throw failure;
+            }
+        };
+    }
+
+    @Test
+    public void test_getLoginCredential_tokenTheJdkCannotDecodeIsAStateException() {
+        // A KRB-ERROR without e-text, or with an empty one, makes the JDK fail with these two inside its decoder
+        addMockRequestHeader(Constants.AUTHZ_HEADER, "Negotiate YIIF");
+        for (final RuntimeException failure : new RuntimeException[] { new NullPointerException(),
+                new StringIndexOutOfBoundsException("Index -1 out of bounds") }) {
+            assertThrows(SsoStateException.class, authenticatorFailingIn(failure, "sun.security.krb5.KrbApReq")::getLoginCredential);
+        }
+    }
+
+    @Test
+    public void test_getLoginCredential_runtimeFaultOfFessKeepsItsStackTrace() {
+        addMockRequestHeader(Constants.AUTHZ_HEADER, "Negotiate YIIF");
+        final SsoLoginException e = assertThrows(SsoLoginException.class,
+                authenticatorFailingIn(new NullPointerException(), "org.codelibs.spnego.SpnegoProvider")::getLoginCredential);
+        assertFalse(e instanceof SsoStateException);
+    }
+
     @Test
     public void test_authenticatorInstantiation() {
         // Verify authenticator can be instantiated without errors
