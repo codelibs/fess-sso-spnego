@@ -62,7 +62,7 @@ stores an empty string rather than removing the key:
 | `spnego.allowed.realms` | Kerberos realms accepted besides the server realm, comma-separated (default empty) |
 | `spnego.logger.level` | the library's `java.util.logging` level, `0`-`7`; derived from the Fess log level when blank |
 
-Six things are worth knowing before the first login:
+Seven things are worth knowing before the first login:
 
 * **The two configuration files have to exist.** `spnego.krb5.conf` and `spnego.login.conf` name
   classpath resources, so the files go in `app/WEB-INF/classes/`. They are not shipped: a missing
@@ -84,6 +84,9 @@ Six things are worth knowing before the first login:
 * **`spnego.allow.basic=false` also needs `spnego.prompt.ntlm=false`.** Prompting for NTLM means
   downgrading to Basic, so the library refuses the combination outright and SPNEGO never
   initializes.
+* **A Basic login is confirmed with a service ticket for the server principal.** A user whose
+  realm cannot issue one, because the account of the server principal has no service principal name
+  or no trust leads to the realm of the server, is refused even with the right password.
 * **`spnego.allow.unsecure.basic=false` means Basic is offered only when the request is secure.**
   The library asks `HttpServletRequest#isSecure()`, which is false when TLS is terminated at a
   reverse proxy and the request reaches Fess over HTTP — a client that cannot get a ticket then has
