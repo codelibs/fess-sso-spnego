@@ -366,7 +366,7 @@ public class SpnegoAuthenticator implements SsoAuthenticator {
                 // is not trusted: the JDK copies the e-text of a KRB-ERROR sent as the token into it.
                 final String detail = e.getMessage();
                 final String reason = detail == null ? msg : sanitizeForLog(detail, MAX_LOGGED_FAILURE_LENGTH) + " " + msg;
-                if (isHandshakeRefusal(e)) {
+                if (isHandshakeRefusal(e) || isTokenDecodingFailure(e)) {
                     throw new SsoStateException(reason, e);
                 }
                 throw new SsoLoginException(reason, e);
@@ -650,6 +650,22 @@ public class SpnegoAuthenticator implements SsoAuthenticator {
      */
     protected boolean isHandshakeRefusal(final Exception e) {
         return e instanceof UnsupportedOperationException || e instanceof IllegalArgumentException || e instanceof GSSException;
+    }
+
+    /**
+     * Tells whether the JDK failed while it decoded the token of the client. A {@code KRB-ERROR} sent in place of the
+     * {@code AP-REQ} without its e-text, or with an empty one, leaves {@code acceptSecContext} as a runtime exception
+     * instead of a {@link GSSException}, so it is as much the client's doing as the failures of
+     * {@link #isHandshakeRefusal(Exception)}. The same types thrown outside the JDK security classes are faults of
+     * this server and keep their stack trace.
+     *
+     * @param e the exception the handshake failed with
+     * @return true when it is a {@link NullPointerException} or an {@link IndexOutOfBoundsException} thrown below a
+     *         {@code sun.security} class
+     */
+    protected boolean isTokenDecodingFailure(final Exception e) {
+        return (e instanceof NullPointerException || e instanceof IndexOutOfBoundsException)
+                && Arrays.stream(e.getStackTrace()).anyMatch(frame -> frame.getClassName().startsWith("sun.security."));
     }
 
     /**
