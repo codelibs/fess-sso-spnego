@@ -1,0 +1,77 @@
+# Runs Fess with this plugin and sso.type=spnego on a Windows runner and signs in with Windows' own Kerberos
+# clients (curl.exe, .NET and Microsoft Edge). See .github/windows-sso/run.ps1 for what is and is not covered.
+name: Windows SSO
+
+on:
+  push:
+    branches:
+    - main
+  pull_request:
+    branches:
+    - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      PARENT_BRANCH: main
+      FESS_BRANCH: main
+      OPENSEARCH_JAVA_OPTS: -Xms1g -Xmx1g
+    defaults:
+      run:
+        shell: bash
+    steps:
+    - uses: actions/checkout@v4
+    - name: Set up JDK 21
+      uses: actions/setup-java@v4
+      with:
+        java-version: '21'
+        distribution: 'temurin'
+    - name: Checkout fess-parent
+      uses: actions/checkout@v4
+      with:
+        repository: codelibs/fess-parent
+        ref: ${{ env.PARENT_BRANCH }}
+        path: fess-parent
+    - name: Checkout Fess
+      uses: actions/checkout@v4
+      with:
+        repository: codelibs/fess
+        ref: ${{ env.FESS_BRANCH }}
+        path: fess
+    - name: Build the plugin
+      run: |
+        (cd fess-parent && mvn -q -B install -Dgpg.skip=true)
+        mvn -q -B package -DskipTests
+    - name: Build Fess
+      run: |
+        cd fess
+        mvn -q -B antrun:run
+        mvn -q -B package -DskipTests
+    - name: Install Fess and OpenSearch
+      shell: pwsh
+      run: |
+        Expand-Archive -Path (Get-Item fess\target\releases\fess-*.zip) -DestinationPath "$env:RUNNER_TEMP\fess"
+        $fess = (Get-Item "$env:RUNNER_TEMP\fess\fess-*").FullName
+        "FESS_HOME=$fess" >> $env:GITHUB_ENV
+        New-Item -ItemType Directory -Force "$fess\app\WEB-INF\plugin" | Out-Null
+        $plugin = Get-Item target\fess-sso-spnego-*.jar | Where-Object Name -NotMatch '(sources|javadoc)\.jar$'
+        Copy-Item $plugin "$fess\app\WEB-INF\plugin\"
+        & "$fess\bin\fess-setup.bat" install opensearch
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $opensearch = (Get-ChildItem -Directory "$fess\opensearch\opensearch-*").FullName
+        Add-Content "$opensearch\config\opensearch.yml" "`ndiscovery.type: single-node"
+        "OPENSEARCH_HOME=$opensearch" >> $env:GITHUB_ENV
+    # one step: the runner stops what a step started with Start-Process when the step ends
+    - name: Sign in to Fess with the Kerberos clients of Windows
+      shell: pwsh
+      run: ./.github/windows-sso/run.ps1
+    - name: Show logs
+      if: failure()
+      run: |
+        tail -n 120 "$RUNNER_TEMP"/*.out "$RUNNER_TEMP"/*.err "$FESS_HOME"/logs/*.log || true
