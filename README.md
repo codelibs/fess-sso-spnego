@@ -62,7 +62,7 @@ stores an empty string rather than removing the key:
 | `spnego.allowed.realms` | Kerberos realms accepted besides the server realm, comma-separated (default empty) |
 | `spnego.logger.level` | the library's `java.util.logging` level, `0`-`7`; derived from the Fess log level when blank |
 
-Seven things are worth knowing before the first login:
+Eight things are worth knowing before the first login:
 
 * **The two configuration files have to exist.** `spnego.krb5.conf` and `spnego.login.conf` name
   classpath resources, so the files go in `app/WEB-INF/classes/`. They are not shipped: a missing
@@ -97,6 +97,12 @@ Seven things are worth knowing before the first login:
   realms are the same Fess user. When neither the server realm nor a list can be determined the
   realm is accepted and a warning is logged, which keeps an existing installation working but
   performs no check at all.
+* **A user name is checked, not rewritten.** A name (the part of the principal before `@`) that
+  contains a control character (a line break, a TAB, `U+0085`, `U+2028` and the like) or an
+  invisible format character (Unicode category `Cf`: `U+202E`, the zero-width space, `U+FEFF`; the
+  zero-width non-joiner and joiner are accepted) refuses the login, with one warning that names the
+  character and its position and not the name. A Basic user name whose account part starts or ends
+  with a blank is refused before the KDC is asked.
 
 `spnego.exclude.dirs` is deliberately **not** honoured. Only `SpnegoHttpFilter` consumes it, and
 Fess does not install that filter: it calls the library's `authenticate()` directly from the login
