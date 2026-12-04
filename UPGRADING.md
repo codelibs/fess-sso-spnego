@@ -4,6 +4,11 @@ Notes for moving an existing installation of this plugin to a newer release.
 
 ## Upgrading to 15.10
 
+**Some user names are now refused.** A login whose user name contains a control character or an invisible format
+character (Unicode category `Cf`, except the zero-width non-joiner and joiner) is refused instead of being used. A
+Basic user name that starts or ends with a blank (`alice `) is refused as well: the directory takes it for the
+account, but Fess used it as typed, which made it a second user.
+
 **`spnego.*` settings given by a JVM option or an environment variable now take effect.** A `spnego.*` key that
 `system.properties` does not hold used to be ignored by the authenticator when it was given as
 `-Dfess.system.<key>` or `FESS_SYSTEM_<KEY>`, although the General screen showed such a value as in effect. It is
